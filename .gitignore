@@ -1,0 +1,11 @@
+﻿.vs/
+bin/
+obj/
+dist/
+test-artifacts/
+*.avault
+*.avault.bak
+*.log
+.vscode/
+*.user
+*.suo
