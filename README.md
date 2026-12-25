@@ -1,4 +1,4 @@
-﻿# AccountVault · 本地加密账号保险库
+# AccountVault · 本地加密账号保险库
 
 一个只保存在自己电脑上的 Windows 账号管理工具。它把账号、密码和账号台账字段加密后写入本地文件，不需要注册、不联网、没有遥测。界面使用深蓝 + 青绿的卡片风格，支持主密码解锁、恢复密钥、密码生成、安全提醒、回收站、加密备份、自动锁定和系统托盘。
 
@@ -91,7 +91,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\run-exe-smoke.ps
 - `run-ui-smoke.ps1`：在 STA 线程实际实例化 WPF 主窗口，通过对话框驱动和界面事件覆盖建库、恢复密钥、添加账号、搜索/标签/收藏、安全提醒、回收站、备份、密码生成器、设置、剪贴板、改主密码、自动锁定、恢复密钥重设、托盘显示等流程，并生成界面快照。
 - `run-exe-smoke.ps1`：启动 `dist\AccountVault.exe`，用 Windows UI Automation 填入主密码、触发建库、处理恢复密钥对话框、核对密文文件、日志及干净退出。它验证的是实际 exe 和真实 600,000 次迭代。
 
-本次交付前的结果：核心层 **141 passed / 0 failed**，WPF 界面冒烟 **138 passed / 0 failed**，实际 exe 冒烟 **PASS**（exit code 0）。
+本次交付前的结果：核心层 **143 passed / 0 failed**，WPF 界面冒烟 **151 passed / 0 failed**，实际 exe 冒烟 **PASS**（exit code 0）。一次隔离数据目录中的实际 exe 检查也验证了：明文输入框用真实键盘输入 5 个字符、遮挡后焦点回到密码框且圆点有可见像素、首次收起托盘写入提示状态、再次启动重新显示窗口。
 
 另以不带 `ACCOUNTVAULT_DATA_DIR` 的实际 exe 验证了低完整性启动场景：程序自动改用 `%USERPROFILE%\AppData\LocalLow\AccountVault`，建库、加密落盘、关闭后重启识别原库并解锁均通过。
 
@@ -100,6 +100,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\run-exe-smoke.ps
 
 - 修复自定义 WPF 输入框模板中垂直内边距过大导致 TextBox 与 PasswordBox 文字/圆点被裁切的问题；输入控件改为自然高度（约 52px），确保输入内容完整可见。
 - 重新构建并验证 dist\AccountVault.exe：核心层 141 passed / 0 failed，WPF 界面冒烟 138 passed / 0 failed，exe 冒烟 PASS。
+
+### 输入与托盘修复记录
+
+- 密码输入框的显示按钮现在会把键盘焦点切到真正的明文输入框；切回隐藏时会清掉仅存在于明文框的草稿，恢复密码框焦点，避免继续输入到不可见控件。
+- 解锁页和各对话框输入框旁的大写锁定提示只在对应输入框有焦点时检查状态，不拦截键盘输入。
+- 首次关闭并隐藏到托盘时，显示一次提示，说明程序仍在运行以及托盘菜单的退出入口。
+- 更新了界面与 exe 冒烟测试：筛选可见控件，避免把隐藏的明文输入框和真正的密码框重复计数；增加键盘焦点、实际渲染像素和显示/隐藏状态验证。
 
 ## 项目结构
 

@@ -88,12 +88,15 @@ namespace AccountVault
         public int AutoLockMinutes { get; set; }
         public int ClipboardClearSeconds { get; set; }
         public bool CloseToTray { get; set; }
+        /// <summary>已说明关闭时锁定并最小化到托盘；旧设置缺省 false，首次关闭时展示。</summary>
+        public bool CloseToTrayHintShown { get; set; }
 
         public AppSettings()
         {
             AutoLockMinutes = 5;
             ClipboardClearSeconds = 30;
             CloseToTray = true;
+            CloseToTrayHintShown = false;
         }
 
         public AppSettings Clone()

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -655,6 +655,7 @@ namespace AccountVault
         private string _autoLockKey;
         private string _clipboardKey;
         private string _closeKey;
+        private readonly bool _closeHintShown;
         private readonly Border _errorBanner;
         private readonly TextBlock _errorText;
 
@@ -666,6 +667,7 @@ namespace AccountVault
             _autoLockKey = current.AutoLockMinutes.ToString();
             _clipboardKey = current.ClipboardClearSeconds.ToString();
             _closeKey = current.CloseToTray ? "tray" : "exit";
+            _closeHintShown = current.CloseToTrayHintShown;
             _errorBanner = DialogParts.Banner(out _errorText);
 
             Choice[] lockChoices = new Choice[]
@@ -739,7 +741,7 @@ namespace AccountVault
                 "复制密码或恢复密钥后，倒计时结束且剪贴板仍保存同一内容时清空。", clipButton));
             rows.Children.Add(Ui.Divider());
             rows.Children.Add(SettingRow("关闭主窗口时",
-                "锁定保险库并隐藏到系统托盘，或直接退出程序。", closeButton));
+                "锁定并最小化到系统托盘（仍可重新打开），或退出程序。右键托盘图标可完全退出。", closeButton));
             rows.Children.Add(Ui.Divider());
             rows.Children.Add(SettingRow("数据目录",
                 "加密库、设置和备份只保存在这台电脑上的这个目录。", dirStack));
@@ -759,6 +761,7 @@ namespace AccountVault
                 result.AutoLockMinutes = minutes;
                 result.ClipboardClearSeconds = seconds;
                 result.CloseToTray = _closeKey == "tray";
+                result.CloseToTrayHintShown = _closeHintShown;
                 ResultSettings = result.Normalized();
                 DialogResult = true;
             });
@@ -1011,5 +1014,4 @@ namespace AccountVault
         }
     }
 }
-
 

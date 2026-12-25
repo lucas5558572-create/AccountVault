@@ -1,4 +1,4 @@
-param()
+﻿param()
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -108,7 +108,7 @@ try {
     if ($texts -notmatch 'PBKDF2' -or $texts -notmatch '600,000') { throw 'Setup page text missing PBKDF2 / 600,000' }
     "PASS setup page indicates PBKDF2 600,000 iterations"
 
-    $edits = @(Get-Named $win $CT::Edit)
+    $edits = @(Get-Named $win $CT::Edit | Where-Object { -not $_.Current.IsOffscreen })
     $buttons = @(Get-Named $win $CT::Button)
     if ($edits.Count -ne 2) { throw "Expected 2 Edit controls on setup page; got $($edits.Count)" }
     if (-not ($edits[0].Current.IsPassword -and $edits[1].Current.IsPassword)) { throw 'Setup edits are not both password boxes' }

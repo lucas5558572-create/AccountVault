@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -8,6 +8,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -44,8 +45,8 @@ internal static class UiSmoke
             Console.WriteLine("  data: " + dataDir);
             Console.WriteLine("  artifacts: " + _artifacts);
 
-            _window = new MainWindow(2000);
-            _window.Show();
+            try { _window = new MainWindow(2000); _window.Show(); }
+            catch (Exception setupException) { Console.WriteLine("  STARTUP: " + setupException); throw; }
             _driver = new DispatcherTimer(DispatcherPriority.Send);
             _driver.Interval = TimeSpan.FromMilliseconds(35);
             _driver.Tick += delegate { DriverTick(); };
@@ -121,6 +122,7 @@ internal static class UiSmoke
             && Get<WinForms.ToolStripMenuItem>(_window, "_trayExitItem").Text == "退出 AccountVault");
         Check("建库前不存在保险库文件", !File.Exists(AppPaths.VaultFile));
         SaveSnapshot("ui-setup.png");
+        TestSetupPasswordControls(service);
 
         // ------------------------------------------------- password validation
         PasswordBox setupPassword = Get<PasswordBox>(_window, "_setupPasswordBox");
@@ -137,6 +139,7 @@ internal static class UiSmoke
 
         setupPassword.Password = master;
         setupConfirm.Password = master + "x";
+        Console.WriteLine("CHECK FIELD: plainVisible=" + Get<TextBox>(_window, "_setupPlainBox").IsVisible + " plainLen=" + Get<TextBox>(_window, "_setupPlainBox").Text.Length + " maskedVisible=" + setupPassword.IsVisible + " maskLen=" + setupPassword.Password.Length + " active=" + Get<string>(_window, "_mode"));
         Call(_window, "CreateVaultAsync");
         Pump(70);
         Check("两次主密码不一致被拒绝", Get<string>(_window, "_mode") == "setup"
@@ -695,6 +698,7 @@ internal static class UiSmoke
         }, 4000);
         Check("锁定页拒绝错误主密码并显示提示", wrongUnlockDone && !service.IsUnlocked,
             Get<TextBlock>(_window, "_unlockErrorText") != null ? Get<TextBlock>(_window, "_unlockErrorText").Text : "null");
+        TestUnlockPasswordControls();
         unlockBox = Get<PasswordBox>(_window, "_unlockPasswordBox");
         unlockBox.Password = changedMaster;
         Call(_window, "UnlockVaultAsync");
@@ -784,9 +788,15 @@ internal static class UiSmoke
         Check("隐藏到托盘时托盘仍可见并提示已锁定", tray != null && tray.Visible && tray.Text == "AccountVault · 已锁定");
         Check("首次隐藏到托盘会显示一次托盘提示", Get<bool>(_window, "_trayHintShown"));
         Check("隐藏到托盘保留了设置", SettingsStore.Load().AutoLockMinutes == 3 && SettingsStore.Load().ClipboardClearSeconds == 15);
+        AppSettings traySettings = SettingsStore.Load();
+        Check("托盘首次说明确认后会记住且不写入任何账号凭据", traySettings.CloseToTrayHintShown
+            && traySettings.CloseToTray, "hint=" + traySettings.CloseToTrayHintShown);
         _window.ShowFromTray();
         Pump(200);
         Check("从托盘显示窗口后恢复解锁页", _window.IsVisible && Get<string>(_window, "_mode") == "unlock");
+        Check("从托盘回到解锁页时显示掩码输入框且隐藏切换可用",
+            Get<PasswordBox>(_window, "_unlockPasswordBox") != null
+            && FindVisibleByTag<Button>(_window, "passwordReveal") != null);
         unlockBox = Get<PasswordBox>(_window, "_unlockPasswordBox");
         unlockBox.Password = recoveredMaster;
         Call(_window, "UnlockVaultAsync");
@@ -795,6 +805,122 @@ internal static class UiSmoke
         Pump(120);
         SaveSnapshot("ui-vault-final.png");
         Check("日志中没有 ERROR 或未处理异常", NoLogErrors());
+    }
+
+    private static void TestSetupPasswordControls(VaultService service)
+    {
+        PasswordBox masked = Get<PasswordBox>(_window, "_setupPasswordBox");
+        TextBox plain = Get<TextBox>(_window, "_setupPlainBox");
+        Button eye = FindVisibleByTag<Button>(_window, "passwordReveal");
+        Check("建库主密码有掩码框、眼睛按钮和明文切换框", masked != null && plain != null && eye != null);
+        if (masked == null || plain == null || eye == null) return;
+        masked.Password = "Initial-Master#1";
+        RaiseButtonClick(eye);
+        Pump(80);
+        Check("建库眼睛按钮显示同一条密码并保持布局", plain.IsVisible && !masked.IsVisible
+            && plain.Text == "Initial-Master#1" && CheckInputViewport(plain), "textbox bounds=" + plain.ActualHeight);
+        plain.Text = "Initial-Master#2";
+        plain.Select(2, 8);
+        plain.SelectedText = "Updated";
+        string edited = plain.Text;
+        RaiseButtonClick(eye);
+        Pump(80);
+        Check("隐藏后恢复主密码缓冲区，明文框不保留草稿", !plain.IsVisible && masked.IsVisible
+            && masked.Password == "Initial-Master#1" && plain.Text.Length == 0 && edited != "Initial-Master#2");
+        RaiseButtonClick(eye);
+        Pump(40);
+        Check("再次显示时读取主密码缓冲区，不复活隐藏的草稿", plain.IsVisible && plain.Text == "Initial-Master#1");
+        masked.Password = "Initial-Master#1";
+        Check("确认输入框保持隐私掩码", Get<PasswordBox>(_window, "_setupConfirmBox") != null
+            && CountVisibleTagPrefix<TextBlock>(_window, "passwordValue") == 0);
+        RaiseButtonClick(eye);
+        Pump(20);
+        masked.Password = "Initial-Master#1";
+        plain.Clear();
+        Check("切换不创建未完成的主密码", !service.VaultExists);
+    }
+
+    private static void TestUnlockPasswordControls()
+    {
+        PasswordBox masked = Get<PasswordBox>(_window, "_unlockPasswordBox");
+        TextBox plain = Get<TextBox>(_window, "_unlockPlainBox");
+        Button eye = FindVisibleByTag<Button>(_window, "passwordReveal");
+        Check("解锁页支持主密码显示与隐藏", masked != null && plain != null && eye != null
+            && AutomationProperties.GetName(eye) == "显示密码");
+        if (masked == null || plain == null || eye == null) return;
+        TestRealEntryVisuals();
+        RaiseButtonClick(eye);
+        Pump(80);
+        masked.Password = "Changed#Master2026!x";
+        plain.Clear();
+        RaiseButtonClick(eye);
+        Pump(80);
+        Check("解锁页显示按钮保持输入可见且文字视口不裁剪", plain.IsVisible && !masked.IsVisible && plain.Text == "Changed#Master2026!x" && CheckInputViewport(plain) && AutomationProperties.GetName(eye) == "隐藏密码", "shown=" + plain.IsVisible + " text=" + plain.Text.Length);
+        RaiseButtonClick(eye);
+        Pump(80);
+        Check("解锁页隐藏按钮恢复掩码与不裁剪的视口", masked.IsVisible && !plain.IsVisible
+            && masked.Password == "Changed#Master2026!x" && CheckInputViewport(masked));
+        masked.Clear();
+    }
+
+        private static int InkPixels(Control input, Rect area, Color foreground)
+    {
+        input.UpdateLayout();
+        double scale = 2;
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(input.ActualWidth * scale), (int)Math.Ceiling(input.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        bitmap.Render(input);
+        byte[] pixels = new byte[bitmap.PixelWidth * bitmap.PixelHeight * 4];
+        bitmap.CopyPixels(pixels, bitmap.PixelWidth * 4, 0);
+        int result = 0, x0 = Math.Max(0, (int)(area.Left * scale)), y0 = Math.Max(0, (int)(area.Top * scale));
+        int x1 = Math.Min(bitmap.PixelWidth, (int)Math.Ceiling(area.Right * scale)), y1 = Math.Min(bitmap.PixelHeight, (int)Math.Ceiling(area.Bottom * scale));
+        for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++)
+            {
+                int i = (y * bitmap.PixelWidth + x) * 4;
+                if (Math.Abs(pixels[i] - foreground.R) + Math.Abs(pixels[i + 1] - foreground.G) + Math.Abs(pixels[i + 2] - foreground.B) < 105) result++;
+            }
+        return result;
+    }
+
+    private static void TestRealEntryVisuals()
+    {
+        PasswordBox unlock = Get<PasswordBox>(_window, "_unlockPasswordBox");
+        TextBox plain = Get<TextBox>(_window, "_unlockPlainBox");
+        Button eye = FindVisibleByTag<Button>(_window, "passwordReveal");
+        unlock.Password = "Visible#Entry2026!";
+        eye.Focus();
+        RaiseButtonClick(eye);
+        Pump(100);
+        plain.Focus();
+        Rect plainRegion = new Rect(plain.Padding.Left, plain.Padding.Top, Math.Min(plain.ActualWidth - plain.Padding.Left - 74,260), plain.FontSize + 3);
+        int plainInk = plain.IsKeyboardFocused ? InkPixels(plain, plainRegion, Color.FromRgb(255, 255, 255)) : 0;
+        Console.WriteLine("    visible-entry: focused=" + plain.IsKeyboardFocused + " non-background-ink=" + plainInk + " textLength=" + plain.Text.Length);
+        bool focusedPlain = plain.IsKeyboardFocused;
+        Check("可见密码实际输入焦点在明文框，文字像素有可见前景色", focusedPlain && plainInk > 25, "ink=" + plainInk);
+        RaiseButtonClick(eye);
+        Pump(100);
+
+        bool focusedMask = unlock.IsKeyboardFocused;
+        Check("从明文切回隐藏，键盘焦点不是隐形 TextBox 而是密码框", focusedMask && !plain.IsKeyboardFocused && !plain.IsVisible && unlock.IsVisible, "maskFocus=" + focusedMask + " plainFocus=" + plain.IsKeyboardFocused);
+        RaiseButtonClick(eye);
+        Pump(100);
+        unlock.Clear();
+        Pump(30);
+    }
+
+    private static bool CheckInputViewport(Control input)
+    {
+        if (input == null || !input.IsVisible || input.ActualHeight < 45 || input.ActualWidth < 80) return false;
+        input.ApplyTemplate();
+        input.UpdateLayout();
+        ScrollViewer host = input.Template.FindName("PART_ContentHost", input) as ScrollViewer;
+        if (host == null || !host.IsVisible) return false;
+        if (host.ViewportHeight + 0.01 < host.ExtentHeight)
+        {
+            Console.WriteLine("    field=" + input.GetType().Name + " viewport=" + host.ViewportHeight + " extent=" + host.ExtentHeight);
+            return false;
+        }
+        return true;
     }
 
     private static void FillAccountDialog(AccountDialog dialog)

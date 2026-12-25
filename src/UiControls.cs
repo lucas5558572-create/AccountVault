@@ -1,11 +1,14 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using System.Windows.Automation;
 
 namespace AccountVault
 {
@@ -686,18 +689,38 @@ namespace AccountVault
             return VStack(6, Text(label, 12, Theme.Secondary), grid);
         }
 
+        /// <summary>密码框共用：显示切换仅在本次页面/对话框内生效，不改变密码框的高度与滚动视口。</summary>
         public static StackPanel PasswordField(string label, string hint, out PasswordBox box)
         {
+            TextBox unused = null;
+            Action<FrameworkElement> unusedReveal = null;
+            return PasswordField(label, hint, false, out box, out unused, out unusedReveal);
+        }
+
+        public static StackPanel PasswordField(string label, string hint, out PasswordBox box,
+            out TextBox plain, out Action<FrameworkElement> initializeReveal)
+        {
+            return PasswordField(label, hint, true, out box, out plain, out initializeReveal);
+        }
+
+        private static StackPanel PasswordField(string label, string hint, bool reveal,
+            out PasswordBox box, out TextBox plain, out Action<FrameworkElement> initializeReveal)
+        {
             box = new PasswordBox();
+            plain = null;
+            TextBox inputText = null;
             PasswordBox localBox = (PasswordBox)box;
             box.Style = Theme.PasswordStyle;
             // 自定义模板的 Border 会直接裁切内容区：输入框使用自然高度（约 52px），保证 13-14px 单行文字有完整视口；固定 38px 时文字会被截断。
             box.MinHeight = 52;
             TextBlock placeholder = Text(hint, 12, Theme.Muted);
-            placeholder.Margin = new Thickness(12, 0, 10, 0);
+            placeholder.Margin = new Thickness(12, 0, reveal ? 74 : 10, 0);
             placeholder.VerticalAlignment = VerticalAlignment.Center;
             placeholder.IsHitTestVisible = false;
+            placeholder.TextWrapping = TextWrapping.NoWrap;
+            placeholder.TextTrimming = TextTrimming.CharacterEllipsis;
             Grid grid = new Grid();
+            FrameworkElement passwordField = grid;
             grid.Children.Add(box);
             grid.Children.Add(placeholder);
             box.PasswordChanged += delegate
@@ -705,6 +728,146 @@ namespace AccountVault
                 placeholder.Visibility = localBox.Password.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             };
             box.Tag = placeholder;
+            initializeReveal = null;
+            if (reveal)
+            {
+                CapsLockGuard guard = new CapsLockGuard();
+                TextBox inputTextLocal = new TextBox();
+                inputText = inputTextLocal;
+                plain = inputTextLocal;
+                inputTextLocal.Style = Theme.TextBoxStyle;
+                inputTextLocal.Tag = placeholder;
+                inputTextLocal.MinHeight = localBox.MinHeight;
+                inputTextLocal.Visibility = Visibility.Collapsed;
+                inputTextLocal.FontSize = localBox.FontSize;
+                inputTextLocal.Padding = new Thickness(11, 10, 74, 10);
+                localBox.Padding = new Thickness(11, 10, 74, 10);
+                localBox.Margin = new Thickness(0);
+                grid.Children.Add(inputTextLocal);
+
+                Button eye = Ui.SmallButton("\uE7B3", "secondary", null);
+                eye.Tag = "passwordReveal";
+                eye.Width = 42;
+                eye.Height = 34;
+                eye.Padding = new Thickness(0);
+                eye.FontFamily = new FontFamily("Segoe MDL2 Assets");
+                eye.FontSize = 16;
+                eye.Margin = new Thickness(0, 0, 7, 0);
+                eye.HorizontalAlignment = HorizontalAlignment.Right;
+                eye.VerticalAlignment = VerticalAlignment.Center;
+                eye.Focusable = false;
+                AutomationProperties.SetName(eye, "显示密码");
+                ToolTipService.SetShowOnDisabled(eye, true);
+                grid.Children.Add(eye);
+
+                Border caps = new Border();
+                caps.Background = Theme.WarningDim;
+                caps.CornerRadius = new CornerRadius(7);
+                caps.Padding = new Thickness(9, 5, 9, 5);
+                caps.Margin = new Thickness(0, 4, 0, 0);
+                caps.HorizontalAlignment = HorizontalAlignment.Left;
+                caps.Visibility = Visibility.Collapsed;
+                caps.Tag = "capsLockHint";
+                caps.Child = Text("Caps Lock 已开启，请输入小写或先关闭大写锁定。", 11.5, Theme.Warning);
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                Grid.SetRow(caps, 1);
+                grid.Children.Add(caps);
+
+                TextBox localText = inputText;
+                bool shown = false;
+                bool capsOn = false;
+                bool tracking = false;
+                Action refreshKeyState = null;
+                Action refreshEye = null;
+                Action<string> updateCaps = null;
+                Action swapVisibility = null;
+                updateCaps = delegate(string source)
+                {
+                    caps.Visibility = capsOn ? Visibility.Visible : Visibility.Collapsed;
+                };
+                refreshEye = delegate
+                {
+                    eye.Content = shown ? "\uED1A" : "\uE7B3";
+                    eye.ToolTip = shown ? "隐藏密码" : "显示密码";
+                    AutomationProperties.SetName(eye, shown ? "隐藏密码" : "显示密码");
+                    AutomationProperties.SetHelpText(eye, shown ? "密码当前可见，点击隐藏。" : "密码当前隐藏，点击显示。");
+                };
+                swapVisibility = delegate
+                {
+                    inputText.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+                    localBox.Visibility = shown ? Visibility.Collapsed : Visibility.Visible;
+                    localBox.Tag = placeholder;
+                    updateCaps(shown ? inputText.Text : localBox.Password);
+                };
+                initializeReveal = delegate(FrameworkElement hostRoot)
+                {
+                    hostRoot.Loaded += delegate
+                    {
+                        if (tracking) return;
+                        tracking = true;
+                        guard.Attach(hostRoot, delegate
+                        {
+                            if (tracking) refreshKeyState();
+                        });
+                        refreshKeyState();
+                    };
+                    hostRoot.Unloaded += delegate
+                    {
+                        tracking = false;
+                        capsOn = false;
+                        updateCaps(shown ? inputText.Text : localBox.Password);
+                    };
+                    // 隐藏明文前释放焦点；不要保留隐形输入框的键盘草稿。
+                    eye.Click += delegate
+                    {
+                        if (!localBox.IsEnabled) return;
+                        bool hadFocus = grid.IsKeyboardFocusWithin;
+                        if (!shown)
+                        {
+                            if (inputText.Text != localBox.Password) inputText.Text = localBox.Password;
+                        }
+                        else
+                        {
+                            if (inputText.Text.Length > 0) inputText.Text = "";
+                            if (inputText.IsKeyboardFocusWithin) Keyboard.ClearFocus();
+                        }
+                        shown = !shown;
+                        swapVisibility();
+                        if (hadFocus)
+                        {
+                            Control target = shown ? (Control)inputText : localBox;
+                            grid.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(delegate
+                            {
+                                if (target.IsVisible && target.IsEnabled) target.Focus();
+                            }));
+                        }
+                        refreshEye();
+                        refreshKeyState();
+                    };
+                    localText.TextChanged += delegate
+                    {
+                        TextBlock mark = localText.Tag as TextBlock;
+                        if (mark != null) mark.Visibility = localText.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+                        updateCaps(localText.Text);
+                    };
+                    // 隐藏后丢弃仅在明文框内的草稿；重新显示时再读取主密码框。
+                    localBox.PasswordChanged += delegate
+                    {
+                        placeholder.Visibility = localBox.Password.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+                        updateCaps(localBox.Password);
+                    };
+                    refreshEye();
+                    swapVisibility();
+                    refreshKeyState = delegate
+                    {
+                        bool on = guard != null && guard.CurrentlyOn;
+                        if (on == capsOn) return;
+                        capsOn = on;
+                        updateCaps(shown ? inputText.Text : localBox.Password);
+                    };
+                };
+            }
             return VStack(6, Text(label, 12, Theme.Secondary), grid);
         }
 
@@ -814,6 +977,52 @@ namespace AccountVault
         }
     }
 
+    /// <summary>只上报 Caps Lock 的锁定状态，不拦截按键或替换系统输入。</summary>
+    internal sealed class CapsLockGuard
+    {
+        [DllImport("user32.dll")]
+        private static extern short GetKeyState(int nVirtKey);
+        private bool _tracked;
+        private bool _current;
+        private Action _refresh;
+        private FrameworkElement _root;
+        internal bool CurrentlyOn { get { return _current; } }
+        internal void Refresh(bool value)
+        {
+            if (!_tracked) return;
+            if (_current != value)
+            {
+                _current = value;
+                if (_refresh != null) _refresh();
+            }
+        }
+        private bool IsFocused()
+        {
+            return _tracked && _root != null && _root.IsVisible && _root.IsKeyboardFocusWithin;
+        }
+        private void Changed(object sender, KeyboardEventArgs e)
+        {
+            if (!IsFocused()) return;
+            bool caps = false;
+            try { caps = (GetKeyState(0x14) & 1) == 1; } catch { }
+            Refresh(caps);
+        }
+        internal void Attach(FrameworkElement root, Action refresh)
+        {
+            if (root == null || refresh == null) return;
+            _refresh = refresh;
+            _root = root;
+            _tracked = true;
+            root.PreviewKeyDown += Changed;
+            root.GotKeyboardFocus += Changed;
+            root.LostKeyboardFocus += Changed;
+            root.IsVisibleChanged += delegate { if (IsFocused()) Changed(root, null); };
+        }
+        internal void ForceForTest(bool value)
+        {
+            Refresh(value);
+        }
+    }
     /// <summary>复制敏感文本后按设置自动清空剪贴板；只清理仍属于自己的那一条复制内容。</summary>
     public sealed class ClipboardGuard
     {
@@ -923,5 +1132,3 @@ namespace AccountVault
         }
     }
 }
-
-

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -81,17 +81,21 @@ namespace AccountVault
         private TextBlock _setupErrorText;
         private PasswordBox _setupPasswordBox;
         private PasswordBox _setupConfirmBox;
+        private TextBox _setupPlainBox;
         private StrengthMeter _setupStrength;
         private Button _setupCreateButton;
 
         private Border _unlockError;
         private TextBlock _unlockErrorText;
         private PasswordBox _unlockPasswordBox;
+        private TextBox _unlockPlainBox;
         private Button _unlockButton;
 
         public MainWindow() : this(0) { }
 
-        internal MainWindow(int iterationsForNewVault)
+        internal MainWindow(int iterationsForNewVault) : this(iterationsForNewVault, true) { }
+
+        internal MainWindow(int iterationsForNewVault, bool showShellOnLoad)
         {
             _service = iterationsForNewVault > 0
                 ? new VaultService(AppPaths.VaultFile, iterationsForNewVault)
@@ -149,6 +153,10 @@ namespace AccountVault
 
             if (_service.VaultExists) ShowUnlockScreen();
             else ShowSetupScreen();
+            if (!showShellOnLoad)
+            {
+                Loaded += delegate { Hide(); };
+            }
         }
 
         // ---------------------------------------------------------------------
@@ -536,15 +544,19 @@ namespace AccountVault
         private void ClearSensitiveScreenFields()
         {
             if (_setupPasswordBox != null) { try { _setupPasswordBox.Clear(); } catch { } }
+            if (_setupPlainBox != null) { try { _setupPlainBox.Clear(); } catch { } }
             if (_setupConfirmBox != null) { try { _setupConfirmBox.Clear(); } catch { } }
             if (_unlockPasswordBox != null) { try { _unlockPasswordBox.Clear(); } catch { } }
+            if (_unlockPlainBox != null) { try { _unlockPlainBox.Clear(); } catch { } }
             _setupPasswordBox = null;
+            _setupPlainBox = null;
             _setupConfirmBox = null;
             _setupError = null;
             _setupErrorText = null;
             _setupStrength = null;
             _setupCreateButton = null;
             _unlockPasswordBox = null;
+            _unlockPlainBox = null;
             _unlockError = null;
             _unlockErrorText = null;
             _unlockButton = null;
@@ -596,7 +608,19 @@ namespace AccountVault
             lead.Margin = new Thickness(0, 8, 0, 20);
 
             _setupPasswordBox = null;
-            StackPanel passwordField = Ui.PasswordField("主密码", "至少 8 个字符，建议一句只有你记得的长口令", out _setupPasswordBox);
+            _setupPlainBox = null;
+            Action<FrameworkElement> setupReveal;
+            StackPanel passwordField = Ui.PasswordField("主密码", "至少 8 个字符，建议一句只有你记得的长口令", out _setupPasswordBox, out _setupPlainBox, out setupReveal);
+            _setupPasswordBox.Tag = "setupPasswordBox";
+            _setupPlainBox.Tag = "setupPlainBox";
+            _setupPlainBox.FontSize = _setupPasswordBox.FontSize;
+            _setupPlainBox.Padding = _setupPasswordBox.Padding;
+            _setupPlainBox.TextChanged += delegate
+            {
+                if (_setupStrength != null) _setupStrength.Update(_setupPlainBox.Text);
+                if (_setupError != null) DialogParts.SetBanner(_setupError, _setupErrorText, "");
+            };
+            setupReveal(passwordField);
             AutomationProperties.SetName(_setupPasswordBox, "主密码");
             _setupStrength = new StrengthMeter();
             _setupStrength.Margin = new Thickness(0, -2, 0, 0);
@@ -654,15 +678,45 @@ namespace AccountVault
             DialogParts.SetBanner(_setupError, _setupErrorText, message);
         }
 
+        private static string ActivePassword(PasswordBox masked, TextBox plain)
+        {
+            if (plain != null && plain.IsVisible) return plain.Text ?? "";
+            return masked != null ? masked.Password : "";
+        }
+
+        private void FocusPrimaryPassword()
+        {
+            if (_setupPlainBox != null && _setupPlainBox.IsVisible)
+            {
+                _setupPlainBox.SelectAll();
+                FocusLater(_setupPlainBox);
+            }
+            else if (_setupPasswordBox != null)
+            {
+                _setupPasswordBox.SelectAll();
+                FocusLater(_setupPasswordBox);
+            }
+            else if (_unlockPlainBox != null && _unlockPlainBox.IsVisible)
+            {
+                _unlockPlainBox.SelectAll();
+                FocusLater(_unlockPlainBox);
+            }
+            else if (_unlockPasswordBox != null)
+            {
+                _unlockPasswordBox.SelectAll();
+                FocusLater(_unlockPasswordBox);
+            }
+        }
+
         private async void CreateVaultAsync()
         {
             if (_busy || _mode != "setup") return;
-            string password = _setupPasswordBox != null ? _setupPasswordBox.Password : "";
+            string password = ActivePassword(_setupPasswordBox, _setupPlainBox);
             string confirm = _setupConfirmBox != null ? _setupConfirmBox.Password : "";
             if (password.Length < 8)
             {
                 ShowSetupError("主密码至少需要 8 个字符。");
-                if (_setupPasswordBox != null) FocusLater(_setupPasswordBox);
+                FocusPrimaryPassword();
                 return;
             }
             if (!string.Equals(password, confirm, StringComparison.Ordinal))
@@ -758,8 +812,14 @@ namespace AccountVault
             sub.TextWrapping = TextWrapping.Wrap;
             sub.LineHeight = 22;
 
-            _unlockPasswordBox = null;
-            StackPanel passwordField = Ui.PasswordField("主密码", "输入主密码", out _unlockPasswordBox);
+            _unlockPlainBox = null;
+            Action<FrameworkElement> unlockReveal;
+            StackPanel passwordField = Ui.PasswordField("主密码", "输入主密码", out _unlockPasswordBox, out _unlockPlainBox, out unlockReveal);
+            _unlockPasswordBox.Tag = "unlockPasswordBox";
+            _unlockPlainBox.Tag = "unlockPlainBox";
+            _unlockPlainBox.FontSize = _unlockPasswordBox.FontSize;
+            _unlockPlainBox.Padding = _unlockPasswordBox.Padding;
+            unlockReveal(passwordField);
             AutomationProperties.SetName(_unlockPasswordBox, "主密码");
             _unlockPasswordBox.PasswordChanged += delegate
             {
@@ -773,8 +833,13 @@ namespace AccountVault
                     UnlockVaultAsync();
                 }
             };
+            _unlockPlainBox.KeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.Key == Key.Enter) { e.Handled = true; UnlockVaultAsync(); }
+            };
             _unlockError = DialogParts.Banner(out _unlockErrorText);
             _unlockError.Margin = new Thickness(0, 10, 0, 4);
+            _unlockErrorText.Tag = "unlockErrorText";
             _unlockButton = Ui.Button("解锁保险库", "primary", 44, 14, delegate { UnlockVaultAsync(); });
             _unlockButton.Tag = "unlockVault";
             _unlockButton.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -806,7 +871,7 @@ namespace AccountVault
             scroller.Content = page;
             _bodyHost.Children.Add(scroller);
             UpdateChrome();
-            FocusLater(_unlockPasswordBox);
+            FocusPrimaryPassword();
         }
 
         private void ShowUnlockError(string message)
@@ -818,11 +883,11 @@ namespace AccountVault
         private async void UnlockVaultAsync()
         {
             if (_busy || _mode != "unlock") return;
-            string password = _unlockPasswordBox != null ? _unlockPasswordBox.Password : "";
+            string password = ActivePassword(_unlockPasswordBox, _unlockPlainBox);
             if (string.IsNullOrEmpty(password))
             {
                 ShowUnlockError("请输入主密码。");
-                if (_unlockPasswordBox != null) FocusLater(_unlockPasswordBox);
+                FocusPrimaryPassword();
                 return;
             }
             SetBusy(true, "正在验证主密码…\n正在用 PBKDF2 派生密钥，大约需要几秒钟，请稍候。");
@@ -843,7 +908,7 @@ namespace AccountVault
             if (!unlocked)
             {
                 if (_mode == "unlock") ShowUnlockError("主密码不正确，请再试一次。（每次验证都会重新派生密钥，请稍候。）");
-                if (_unlockPasswordBox != null) { _unlockPasswordBox.SelectAll(); FocusLater(_unlockPasswordBox); }
+                FocusPrimaryPassword();
                 return;
             }
             ClearSensitiveScreenFields();
@@ -1003,8 +1068,7 @@ namespace AccountVault
                 Topmost = false;
                 Focus();
                 _lastActivityUtc = DateTime.UtcNow;
-                if (_mode == "unlock" && _unlockPasswordBox != null) FocusLater(_unlockPasswordBox);
-                else if (_mode == "setup" && _setupPasswordBox != null) FocusLater(_setupPasswordBox);
+            if (_mode == "unlock" || _mode == "setup") FocusPrimaryPassword();
             }
             catch { }
         }
@@ -1041,6 +1105,13 @@ namespace AccountVault
         // Closing and cleanup
         // ---------------------------------------------------------------------
 
+        protected override void OnStateChanged(EventArgs e)
+        {
+            base.OnStateChanged(e);
+            // 若程序从任务栏最小化后恢复，也清除此前显示过的同一份输入；密码内容本身不落盘。
+            if (WindowState == WindowState.Normal) FocusPrimaryPassword();
+        }
+
         protected override void OnClosing(CancelEventArgs e)
         {
             base.OnClosing(e);
@@ -1056,14 +1127,18 @@ namespace AccountVault
             {
                 e.Cancel = true;
                 if (_mode == "vault" || _service.IsUnlocked) LockVault(null);
+                WindowState = WindowState.Minimized;
                 Hide();
-                if (!_trayHintShown && _tray != null)
+                if (!_settings.CloseToTrayHintShown && _tray != null)
                 {
                     _trayHintShown = true;
+                    _settings.CloseToTrayHintShown = true;
+                    try { SettingsStore.Save(_settings); } catch { }
                     try
                     {
-                        _tray.ShowBalloonTip(3000, "AccountVault 仍在运行",
-                            "已锁定保险库并收起到系统托盘。单击托盘图标可重新打开。", WinForms.ToolTipIcon.Info);
+                        ShowToast("已锁定并隐藏到托盘。单击托盘图标重新打开，右键托盘图标可退出。", "info");
+                        _tray.ShowBalloonTip(5000, "AccountVault 仍在运行",
+                            "已锁定并最小化到系统托盘。单击托盘图标可重新打开；需要完全退出请右键托盘图标。", WinForms.ToolTipIcon.Info);
                     }
                     catch { }
                 }

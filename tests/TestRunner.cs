@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -251,6 +251,14 @@ namespace AccountVaultTests
             SettingsStore.Save(custom);
             loaded = SettingsStore.Load();
             TestOutcome.Check("valid settings round trip", loaded.AutoLockMinutes == 10 && loaded.ClipboardClearSeconds == 60 && loaded.CloseToTray);
+            custom.CloseToTrayHintShown = true;
+            SettingsStore.Save(custom);
+            loaded = SettingsStore.Load();
+            TestOutcome.Check("tray close explanation acknowledgement persists", loaded.CloseToTrayHintShown);
+            File.WriteAllText(AppPaths.SettingsFile, "{\"CloseToTray\":true}");
+            loaded = SettingsStore.Load();
+            TestOutcome.Check("legacy tray setting asks for the explanation once", loaded.CloseToTray && !loaded.CloseToTrayHintShown);
+            custom.CloseToTrayHintShown = false;
             custom.ClipboardClearSeconds = 0;
             SettingsStore.Save(custom);
             TestOutcome.Check("clipboard clearing can be disabled", SettingsStore.Load().ClipboardClearSeconds == 0);
